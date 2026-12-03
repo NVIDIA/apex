@@ -105,7 +105,9 @@ class LabelSmoothingTest(unittest.TestCase):
             half_to_float = dtype == torch.half
             for classes in (1, 3, 7, 10, 17, 31, 33):
                 for smoothing in (0.0, 0.1):
-                    logits = torch.randn((4, classes), dtype=dtype, device="cuda", requires_grad=True)
+                    logits = torch.randn(
+                        (4, classes), dtype=dtype, device="cuda", requires_grad=True
+                    )
                     labels = torch.randint(0, classes, (4,), device="cuda", dtype=torch.long)
 
                     logits.grad = None
@@ -119,7 +121,9 @@ class LabelSmoothingTest(unittest.TestCase):
                     tst_grad = logits.grad.clone().detach()
 
                     atol, rtol = (1e-5, 1e-5) if dtype == torch.float32 else (2e-2, 2e-2)
-                    torch.testing.assert_close(tst_losses.detach(), ref_losses.detach(), atol=atol, rtol=rtol)
+                    torch.testing.assert_close(
+                        tst_losses.detach(), ref_losses.detach(), atol=atol, rtol=rtol
+                    )
                     torch.testing.assert_close(tst_grad, ref_grad, atol=atol, rtol=rtol)
 
     def test_label_smoothing_perf(self):
