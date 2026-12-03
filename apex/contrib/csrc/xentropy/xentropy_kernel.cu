@@ -258,11 +258,14 @@ __device__ __forceinline__ AccumT ilpReduce(int shift, T* data, int size, const 
   if (shift > 0) {
     data -= shift;
     size += shift;
-    if (threadIdx.x >= shift) {
+    if (threadIdx.x >= shift && offset < size) {
       threadVal = r(threadVal, data[offset]);
     }
     size -= blockDim.x;
     data += blockDim.x;
+  }
+  if (size <= 0) {
+    return threadVal;
   }
   int last = size % (ILP * blockDim.x);
 
@@ -299,12 +302,17 @@ __device__ __forceinline__ void ilpReduce(int shift, T* data, int size, AccumT* 
   if (shift > 0) {
     data -= shift;
     size += shift;
-    if (threadIdx.x >= shift) {
+    if (threadIdx.x >= shift && offset < size) {
       threadVal1 = r1(threadVal1, data[offset]);
       threadVal2 = r2(threadVal2, data[offset]);
     }
     size -= blockDim.x;
     data += blockDim.x;
+  }
+  if (size <= 0) {
+    *reducVal1 = threadVal1;
+    *reducVal2 = threadVal2;
+    return;
   }
   int last = size % (ILP * blockDim.x);
 
@@ -421,7 +429,7 @@ __device__ __forceinline__ void aligned_apply(int shift, scalar_t* gradInput, sc
     logits -= shift;
     gradInput -= shift;
     classes += shift;
-    if (threadIdx.x >= shift) {
+    if (threadIdx.x >= shift && offset < classes) {
       gradInput[offset] =
           tmpGradOutput *
           (std::exp(static_cast<accscalar_t>(logits[offset]) - coeff) -
@@ -431,6 +439,9 @@ __device__ __forceinline__ void aligned_apply(int shift, scalar_t* gradInput, sc
     gradInput += blockDim.x;
     logits += blockDim.x;
     shift -= blockDim.x;
+  }
+  if (classes <= 0) {
+    return;
   }
 
   int last = classes % (ILP * blockDim.x);
