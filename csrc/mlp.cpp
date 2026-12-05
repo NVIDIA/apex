@@ -105,9 +105,9 @@ std::vector<at::Tensor> mlp_backward(int use_bias, int activation, at::Tensor gr
 
     [[maybe_unused]] auto result = mlp_bp<scalar_t>(
         inputs[0].data_ptr<scalar_t>(), fprop_outputs[0].data_ptr<scalar_t>(), input_features, batch_size, w_ptr.data(),
-        num_layers, output_features.data(), grad_o.data_ptr<scalar_t>(),
-        fprop_outputs[1].data_ptr<scalar_t>(), work_space.data_ptr<scalar_t>(), outputs_ptr[0], outputs_ptr.data() + 1,
-        outputs_ptr.data() + 1 + num_layers, requires_grad, use_bias, activation);
+        num_layers, output_features.data(), grad_o.data_ptr<scalar_t>(), fprop_outputs[1].data_ptr<scalar_t>(),
+        work_space.data_ptr<scalar_t>(), outputs_ptr[0], outputs_ptr.data() + 1, outputs_ptr.data() + 1 + num_layers,
+        requires_grad, use_bias, activation);
   });
 
   return outputs;
