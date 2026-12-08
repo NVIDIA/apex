@@ -213,7 +213,7 @@ class TransducerLossFunc(torch.autograd.Function):
         x, alpha, beta, f_len, y_len, label, batch_offset = ctx.saved_tensors
         x_grad = transducer_loss_cuda.backward(
             x,
-            loss_grad,
+            loss_grad.contiguous(),
             alpha,
             beta,
             f_len,
