@@ -99,6 +99,33 @@ class LabelSmoothingTest(unittest.TestCase):
     def test_label_smoothing_function_bf16(self):
         self._test_label_smoothing_function(torch.bfloat16)
 
+    def test_small_unaligned_classes(self):
+        loss_func = label_smoothing.SoftmaxCrossEntropyLoss.apply
+        for dtype in (torch.float32, torch.float16):
+            half_to_float = dtype == torch.half
+            for classes in (1, 3, 7, 10, 17, 31, 33):
+                for smoothing in (0.0, 0.1):
+                    logits = torch.randn(
+                        (4, classes), dtype=dtype, device="cuda", requires_grad=True
+                    )
+                    labels = torch.randint(0, classes, (4,), device="cuda", dtype=torch.long)
+
+                    logits.grad = None
+                    ref_losses = label_smoothing_raw(logits, labels, -100, smoothing)
+                    ref_losses.sum().backward()
+                    ref_grad = logits.grad.clone().detach()
+
+                    logits.grad = None
+                    tst_losses = loss_func(logits, labels, smoothing, -100, half_to_float)
+                    tst_losses.sum().backward()
+                    tst_grad = logits.grad.clone().detach()
+
+                    atol, rtol = (1e-5, 1e-5) if dtype == torch.float32 else (2e-2, 2e-2)
+                    torch.testing.assert_close(
+                        tst_losses.detach(), ref_losses.detach(), atol=atol, rtol=rtol
+                    )
+                    torch.testing.assert_close(tst_grad, ref_grad, atol=atol, rtol=rtol)
+
     def test_label_smoothing_perf(self):
         # Set label smoothing configuration
         smoothing, padding_idx = 0.1, 0
