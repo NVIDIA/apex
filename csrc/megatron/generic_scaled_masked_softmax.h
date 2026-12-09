@@ -124,7 +124,7 @@ __global__ void scaled_masked_softmax_warp_backward_new(output_t* gradInput,  //
       }
       __syncthreads();
       val = warp_reduce_new<acc_t, C10_WARP_SIZE, Add>(val);
-      if (lane == 0) {
+      if (lane == 0 && wid + warps_per_thread_block * i < num_warps) {
         shared[wid + warps_per_thread_block * i] = val;
       }
       __syncthreads();
@@ -244,7 +244,7 @@ __global__ void scaled_masked_softmax_warp_forward_new(output_t* dst, const inpu
       }
       __syncthreads();
       val = warp_reduce_new<acc_t, C10_WARP_SIZE, Max>(val);
-      if (lane == 0) {
+      if (lane == 0 && wid + warps_per_thread_block * i < num_warps) {
         shared[wid + warps_per_thread_block * i] = val;
       }
       __syncthreads();
@@ -268,6 +268,7 @@ __global__ void scaled_masked_softmax_warp_forward_new(output_t* dst, const inpu
   for (int i = local_idx; i < element_count; i += threads_per_block) {
     local_data[i] = std::exp(local_data[i] - reduced_val);
   }
+  __syncthreads();
 
   // find the sum
   for (int i = local_idx; i < (element_count - 1) / C10_WARP_SIZE + 1; i += threads_per_block) {
@@ -303,7 +304,7 @@ __global__ void scaled_masked_softmax_warp_forward_new(output_t* dst, const inpu
       }
       __syncthreads();
       val = warp_reduce_new<acc_t, C10_WARP_SIZE, Add>(val);
-      if (lane == 0) {
+      if (lane == 0 && wid + warps_per_thread_block * i < num_warps) {
         shared[wid + warps_per_thread_block * i] = val;
       }
       __syncthreads();
