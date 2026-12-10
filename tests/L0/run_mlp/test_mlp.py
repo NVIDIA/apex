@@ -133,6 +133,33 @@ class TestMLP(common_utils.TestCase):
         ref_out.mean().mul(10.0).backward()
         self.assertEqual(mlp.weights[0].grad, ref_mlp[0].weight.grad)
 
+    @tf32_off()
+    @common_utils.parametrize("dtype", (torch.float16, torch.float32))
+    def test_non_contiguous_input(self, dtype):
+        torch.manual_seed(0)
+        b, d = 16, 64
+        mlp = MLP([d, 32]).cuda().to(dtype)
+
+        qkv = torch.randn(b, 3 * d, device="cuda", dtype=dtype, requires_grad=True)
+        q_nc = qkv.chunk(3, dim=-1)[0]
+        self.assertFalse(q_nc.is_contiguous())
+        q_c = q_nc.detach().clone().contiguous().requires_grad_(True)
+
+        out_nc = mlp(q_nc)
+        out_nc.sum().backward()
+        w_grad_nc = mlp.weights[0].grad.clone()
+        b_grad_nc = mlp.biases[0].grad.clone()
+
+        mlp.zero_grad()
+        out_c = mlp(q_c)
+        out_c.sum().backward()
+
+        self.assertEqual(out_nc, out_c)
+        self.assertEqual(qkv.grad[:, :d], q_c.grad)
+        self.assertEqual(qkv.grad[:, d:], torch.zeros_like(qkv.grad[:, d:]))
+        self.assertEqual(w_grad_nc, mlp.weights[0].grad)
+        self.assertEqual(b_grad_nc, mlp.biases[0].grad)
+
     def test_performance_half(self):
         mlp = MLP(mlp_sizes).cuda().half()
 

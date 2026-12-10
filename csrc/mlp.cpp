@@ -19,6 +19,9 @@ int mlp_bp(T* X, T* Y, int input_features, int batch_size, T** WPtr, int num_lay
            int activation);
 
 std::vector<at::Tensor> mlp_forward(int use_bias, int activation, std::vector<at::Tensor> inputs) {
+  for (auto& t : inputs) {
+    t = t.contiguous();
+  }
   auto num_layers = inputs.size() - 1;
   if (use_bias) {
     // inputs contains (input, weights, biases)
@@ -70,6 +73,10 @@ std::vector<at::Tensor> mlp_backward(int use_bias, int activation, at::Tensor gr
   auto input_features = inputs[0].size(1);
 
   bool requires_grad = inputs[0].requires_grad();
+  grad_o = grad_o.contiguous();
+  for (auto& t : inputs) {
+    t = t.contiguous();
+  }
 
   std::vector<int> output_features;
   for (int i = 0; i < num_layers; i++) {
@@ -98,9 +105,9 @@ std::vector<at::Tensor> mlp_backward(int use_bias, int activation, at::Tensor gr
 
     [[maybe_unused]] auto result = mlp_bp<scalar_t>(
         inputs[0].data_ptr<scalar_t>(), fprop_outputs[0].data_ptr<scalar_t>(), input_features, batch_size, w_ptr.data(),
-        num_layers, output_features.data(), grad_o.contiguous().data_ptr<scalar_t>(),
-        fprop_outputs[1].data_ptr<scalar_t>(), work_space.data_ptr<scalar_t>(), outputs_ptr[0], outputs_ptr.data() + 1,
-        outputs_ptr.data() + 1 + num_layers, requires_grad, use_bias, activation);
+        num_layers, output_features.data(), grad_o.data_ptr<scalar_t>(), fprop_outputs[1].data_ptr<scalar_t>(),
+        work_space.data_ptr<scalar_t>(), outputs_ptr[0], outputs_ptr.data() + 1, outputs_ptr.data() + 1 + num_layers,
+        requires_grad, use_bias, activation);
   });
 
   return outputs;
