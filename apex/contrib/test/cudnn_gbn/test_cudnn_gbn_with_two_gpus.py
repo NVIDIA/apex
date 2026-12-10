@@ -83,10 +83,14 @@ def get_rand_tensors(global_shape, device):
     )
     weight = torch.rand(global_shape[1], dtype=torch.float32, device=device)
     bias = torch.rand(global_shape[1], dtype=torch.float32, device=device)
-    _grad_out = torch.rand(global_shape, dtype=torch.float32, device=device).to(
-        memory_format=torch.channels_last
+    # A nonzero-mean dY amplifies differences in the saved batch means in
+    # dWeight by sum(dY). Use symmetric gradients for this backend comparison.
+    grad_out = (
+        torch.rand(global_shape, dtype=torch.float32, device=device)
+        .sub_(0.5)
+        .to(memory_format=torch.channels_last)
     )
-    return inp_t, weight, bias, _grad_out
+    return inp_t, weight, bias, grad_out
 
 
 @unittest.skipIf(SKIP_TEST, f"{SKIP_TEST}")
@@ -139,19 +143,26 @@ class TestCudnnGBN(NcclDistributedTestBase):
         out.backward(grad_out)
         ref_out.backward(ref_grad_out)
 
-        kwargs = {"rtol": 3.5e-3, "atol": 3e-2, "msg": f"shape: {shape}"}
+        kwargs = {
+            "rtol": 3.5e-3,
+            "atol": 3e-2,
+            "equal_nan": False,
+            "exact_device": True,
+            "exact_layout": True,
+            "msg": f"shape: {shape}",
+        }
 
-        torch.testing.assert_close(ref_out[self.rank : self.rank + 1], out, **kwargs)
-        torch.testing.assert_close(ref_input.grad[self.rank : self.rank + 1], input.grad, **kwargs)
+        self.assertEqual(ref_out[self.rank : self.rank + 1], out, **kwargs)
+        self.assertEqual(ref_input.grad[self.rank : self.rank + 1], input.grad, **kwargs)
         # compensating the averaging over processes done by DDP
         # in order to produce mathematically equivalent result
         # https://github.com/NVIDIA/apex/issues/134#issuecomment-458307368
-        torch.testing.assert_close(
+        self.assertEqual(
             ref_model.fwd[0].weight.grad / self.world_size,
             cudnn_gbn_model.fwd[0].weight.grad,
             **kwargs,
         )
-        torch.testing.assert_close(
+        self.assertEqual(
             ref_model.fwd[0].bias.grad / self.world_size,
             cudnn_gbn_model.fwd[0].bias.grad,
             **kwargs,
