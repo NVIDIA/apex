@@ -133,7 +133,7 @@ def compute_valid_2d_patterns(m, n):
     patterns[:n] = 1
     patterns = list(set(permutations(patterns.tolist())))
     patterns = patterns + patterns
-    patterns = torch.empty(list(set(permutations(patterns, m))))
+    patterns = torch.tensor(list(set(permutations(patterns, m))))
 
     valid = ((patterns.sum(dim=1) <= n).sum(dim=1) == m).nonzero().view(-1)
     valid_patterns = torch.empty(valid.shape[0], m, m)
@@ -144,6 +144,22 @@ def compute_valid_2d_patterns(m, n):
     return valid_patterns
 
 
+""" split a matrix into mxn blocks, one flattened block per row: (h,w) -> (h/m, w/n, m*n) """
+
+
+def reshape_2d(matrix, m, n):
+    h, w = matrix.shape
+    return matrix.reshape(h // m, m, w // n, n).transpose(1, 2).reshape(h // m, w // n, m * n)
+
+
+""" put mxn blocks back into a matrix: (h/m, w/n, m, n) -> (h,w) """
+
+
+def reshape_2d_inv(blocks):
+    rows, cols, m, n = blocks.shape
+    return blocks.transpose(1, 2).reshape(rows * m, cols * n)
+
+
 """ m:n 2d structured pruning: exhaustive method to select best mask """
 
 
@@ -151,18 +167,22 @@ def mn_2d_best(matrix, m, n):
     # Find all possible patterns.
     patterns = compute_valid_2d_patterns(m, n).cuda()
 
+    # Rows and columns that do not fill an mxm block stay dense.
+    height = matrix.shape[0] // m * m
+    width = matrix.shape[1] // m * m
+
     # Find the best m:n pattern (sum of non-masked weights).
     mask = torch.cuda.IntTensor(matrix.shape).fill_(1)
-    mat = reshape_2d(matrix, m, m).abs()
+    mat = reshape_2d(matrix[:height, :width], m, m).abs()
     pmax = torch.argmax(torch.matmul(mat, patterns.view(patterns.shape[0], m * m).t()), dim=2)
 
     # Copy best m:n patterns into mask.
-    mat = mat.view(mat.shape[0] * mat.shape[1], -1)
+    mat = mat.view(-1, m * m)
     pmax = pmax.view(pmax.shape[0] * pmax.shape[1]).unsqueeze(1).expand(-1, mat.shape[1])
     patterns = patterns.view(patterns.shape[0], patterns.shape[1] * patterns.shape[2])
     mat = torch.gather(patterns, 0, pmax)
-    mat = reshape_2d_inv(mat.view(matrix.shape[0] // m, matrix.shape[1] // m, m, m))
-    mask.copy_(mat.type(mask.type()))
+    mat = reshape_2d_inv(mat.view(height // m, width // m, m, m))
+    mask[:height, :width] = mat.type(mask.type())
     return mask
 
 

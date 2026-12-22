@@ -167,23 +167,19 @@ class ASP:
                 "Module %s :: Don't know how to sparsify module." % module.dtype()
             )
 
+        is_2d_pattern = mask_calculator in ("m4n2_2d_greedy", "m4n2_2d_best")
+
         # find all sparse modules, extract sparse parameters and decorate
         def add_sparse_attributes(module_name, module):
             sparse_parameters = sparse_parameter_list[type(module)]
             for p_name, p in module.named_parameters():
                 if p_name in sparse_parameters and p.requires_grad:
                     # check for NVIDIA's TC compatibility: we check along the horizontal direction
-                    if p.dtype == torch.float32 and (
+                    # User defines FP32 and APEX internally uses FP16 math.
+                    # For Conv2d dim= K x CRS; we prune along C, and the 2d patterns along K too.
+                    if (p.dtype in (torch.float32, torch.float16) or is_2d_pattern) and (
                         (p.size()[0] % 8) != 0 or (p.size()[1] % 16) != 0
-                    ):  # User defines FP32 and APEX internally uses FP16 math
-                        print(
-                            "[ASP] Auto skipping pruning %s::%s of size=%s and type=%s for sparsity"
-                            % (module_name, p_name, str(p.size()), str(p.dtype))
-                        )
-                        continue
-                    if p.dtype == torch.float16 and (
-                        (p.size()[0] % 8) != 0 or (p.size()[1] % 16) != 0
-                    ):  # For Conv2d dim= K x CRS; we prune along C
+                    ):
                         print(
                             "[ASP] Auto skipping pruning %s::%s of size=%s and type=%s for sparsity"
                             % (module_name, p_name, str(p.size()), str(p.dtype))
