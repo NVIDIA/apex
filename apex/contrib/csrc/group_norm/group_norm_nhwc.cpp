@@ -155,10 +155,11 @@ static void group_norm_nhwc_bwd_(void* dx_h, float* dgamma_h, float* dbeta_h, co
       float x_mean = sums.x;
       // The mean of squares of X (computed during the fwd pass -- one value per batch*group).
       float x_sq_mean = sums.y;
-      // The variance.
+      // The variance, clamping negative cancellation without masking NaN.
       float x_var = x_sq_mean - x_mean * x_mean;
+      x_var = x_var < 0.f ? 0.f : x_var;
       // The reciprocal of the standard deviation (i.e. 1.f / sqrt(var + epsilon)).
-      float rcp_x_stddev = x_var <= 0.f ? 1.f : 1.f / sqrtf(x_var + epsilon);
+      float rcp_x_stddev = 1.f / sqrtf(x_var + epsilon);
 
       // TODO: We should store rcp_x_stddev instead of the sums of squares.
 
@@ -352,10 +353,11 @@ static void group_norm_nhwc_fwd_(void* y_h, const void* x_h, const float* gamma_
       float mean = sum * inv_hwcg;
       // Compute the average value for the squares.
       float mean_sq = sum_sq * inv_hwcg;
-      // Compute the variance.
+      // Compute the variance, clamping negative cancellation without masking NaN.
       float var = mean_sq - (mean * mean);
+      var = var < 0.f ? 0.f : var;
       // Invert the variance.
-      float inv_stddev = var <= 0.f ? 1.f : (1.f / sqrtf(var + epsilon));
+      float inv_stddev = 1.f / sqrtf(var + epsilon);
 
       // Iterate over the data to normalize the output.
       for (int hi = 0; hi < h; ++hi) {

@@ -471,6 +471,114 @@ class GroupNormTest(unittest.TestCase):
                     act="swish",
                 )
 
+    def _assert_fwd_bwd_close(self, tst_func, x_init, G, eps, act, atol=1e-2, rtol=None):
+        C = x_init.shape[1]
+        weight = torch.rand((C,), dtype=torch.float32, device="cuda", requires_grad=True)
+        bias = torch.rand((C,), dtype=torch.float32, device="cuda", requires_grad=True)
+        x = x_init.to(memory_format=torch.channels_last).detach().requires_grad_(True)
+        dy = 0.1 * torch.randn_like(x)
+
+        y_ref = torch_group_norm_high_precision_fp64(x, G, weight, bias, eps, act)
+        y_ref.backward(dy)
+        dx_ref, dw_ref, db_ref = [t.grad.clone() for t in (x, weight, bias)]
+        x.grad.zero_()
+        weight.grad.zero_()
+        bias.grad.zero_()
+
+        y_tst = tst_func(x, G, weight, bias, eps, act)
+        y_tst.backward(dy)
+        dx_tst, dw_tst, db_tst = [t.grad.clone() for t in (x, weight, bias)]
+
+        if rtol is None:
+            rtol = relative_ulp(y_ref.dtype, y_ref.device)
+        torch.testing.assert_close(y_tst, y_ref, atol=atol, rtol=rtol)
+        torch.testing.assert_close(dx_tst, dx_ref, atol=atol, rtol=rtol)
+        torch.testing.assert_close(dw_tst, dw_ref, atol=atol, rtol=rtol)
+        torch.testing.assert_close(db_tst, db_ref, atol=atol, rtol=rtol)
+
+    def test_zero_and_cancelled_variance_one_and_two_pass(self):
+        G = 32
+        algos = [
+            ("one_pass", cuda_group_norm_nhwc_one_pass),
+            ("two_pass", cuda_group_norm_nhwc_two_pass),
+        ]
+        for algo_name, tst_func in algos:
+            # (a) Exact constant input (var == 0.f) across dtypes, activations, and eps values.
+            for xdtype in (torch.float32, torch.float16, torch.bfloat16):
+                for act in ("", "swish"):
+                    for eps in (1e-5, 1e-2):
+                        with self.subTest(
+                            algo=algo_name, case="const", dtype=xdtype, act=act, eps=eps
+                        ):
+                            x = torch.full((2, 128, 8, 8), 1.0, dtype=xdtype, device="cuda")
+                            self._assert_fwd_bwd_close(tst_func, x, G, eps, act)
+
+            # (b) Unit-scale near-constant fp32 input where E[x^2] - E[x]^2 == 0.f
+            # while x - mean == +/-1e-4 != 0.
+            pat = torch.where((torch.arange(8, device="cuda") % 2) == 0, 1e-4, -1e-4)
+            x_near = torch.full((1, 128, 8, 8), 1.0, dtype=torch.float32, device="cuda") + pat.view(
+                1, 1, 1, 8
+            )
+            for act in ("", "swish"):
+                with self.subTest(algo=algo_name, case="near_const", act=act):
+                    # True variance is 1e-8 while fp32 E[x^2] - E[x]^2 rounds to <= 0 (or +/- ~5e-7
+                    # from two_pass atomicAdd order), so allow 2% rel tol at eps=1e-5.
+                    self._assert_fwd_bwd_close(tst_func, x_near, G, 1e-5, act, atol=1e-2, rtol=2e-2)
+
+            # (c) Large constant fp32 input with FMA cancellation yielding negative variance.
+            with self.subTest(algo=algo_name, case="fma_cancelled"):
+                eps = 1e-5
+                passes = 1 if algo_name == "one_pass" else 2
+                x = (
+                    torch.full((1, 128, 1, 3), 4096.1, dtype=torch.float32, device="cuda")
+                    .to(memory_format=torch.channels_last)
+                    .detach()
+                    .requires_grad_(True)
+                )
+                weight = torch.ones((128,), dtype=torch.float32, device="cuda", requires_grad=True)
+                bias = torch.zeros((128,), dtype=torch.float32, device="cuda", requires_grad=True)
+                dy = 0.1 * torch.randn_like(x)
+
+                y, sums = torch.ops.apex.group_norm_nhwc_fprop(x, G, weight, bias, eps, "", passes)
+                x_mean = sums[0].item()
+                x_var = sums[1].item() - x_mean * x_mean
+                self.assertLess(x_var, 0.0)
+                y.backward(dy)
+
+                self.assertTrue(torch.isfinite(y).all())
+                inv_std = eps**-0.5
+                x_norm = (x.detach() - x_mean) * inv_std
+                dy_g = dy.reshape(1, G, -1)
+                xn_g = x_norm.reshape(1, G, -1)
+                m1 = (dy_g * xn_g).mean(dim=-1, keepdim=True)
+                m2 = dy_g.mean(dim=-1, keepdim=True)
+                expected_dx = (dy_g - (xn_g * m1 + m2)).reshape_as(dy) * inv_std
+                torch.testing.assert_close(y.detach(), x_norm, atol=1e-3, rtol=1e-3)
+                torch.testing.assert_close(x.grad, expected_dx, atol=1e-3, rtol=1e-3)
+
+    def test_nan_input_propagates_without_clamping(self):
+        G = 32
+        algos = [
+            ("one_pass", cuda_group_norm_nhwc_one_pass),
+            ("two_pass", cuda_group_norm_nhwc_two_pass),
+        ]
+        for algo_name, tst_func in algos:
+            with self.subTest(algo=algo_name):
+                x = torch.ones((1, 128, 4, 4), dtype=torch.float32, device="cuda")
+                x[0, 0, 0, 0] = float("nan")
+                x = x.to(memory_format=torch.channels_last).detach().requires_grad_(True)
+                weight = torch.ones((128,), dtype=torch.float32, device="cuda", requires_grad=True)
+                bias = torch.zeros((128,), dtype=torch.float32, device="cuda", requires_grad=True)
+                dy = torch.randn_like(x)
+
+                y = tst_func(x, G, weight, bias, 1e-5, "")
+                y.backward(dy)
+
+                self.assertTrue(torch.isnan(y[0, :4]).all())
+                self.assertTrue(torch.isfinite(y[0, 4:]).all())
+                self.assertTrue(torch.isnan(x.grad[0, :4]).all())
+                self.assertTrue(torch.isfinite(x.grad[0, 4:]).all())
+
 
 if __name__ == "__main__":
     unittest.main()

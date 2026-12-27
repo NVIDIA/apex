@@ -165,10 +165,11 @@ __global__ __launch_bounds__(THREADS_PER_BLOCK_) void group_norm_nhwc_fwd_one_pa
 
     // Compute the mean.
     float mean = smem_sums.x * params.inv_hwc_per_group;
-    // Compute the variance.
+    // Compute the variance, clamping negative cancellation without masking NaN.
     float var = smem_sums.y * params.inv_hwc_per_group - (mean * mean);
+    var = var < 0.f ? 0.f : var;
     // Compute the inverse of the stddev.
-    float inv_stddev = var <= 0.f ? 1.f : rsqrtf(var + params.epsilon);
+    float inv_stddev = rsqrtf(var + params.epsilon);
 
     // The pointer to the first activation stored by that thread.
     IOType* y_ptr = &reinterpret_cast<IOType*>(params.y)[offset];
