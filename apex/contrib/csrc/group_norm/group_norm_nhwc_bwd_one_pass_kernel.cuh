@@ -85,10 +85,11 @@ __global__ __launch_bounds__(THREADS_PER_BLOCK_) void group_norm_nhwc_bwd_one_pa
     float x_mean = fwd.x;
     // The mean of squares of X (computed during the fwd pass -- one value per batch*group).
     float x_sq_mean = fwd.y;
-    // The variance.
+    // The variance, clamping negative cancellation without masking NaN.
     float x_var = x_sq_mean - x_mean * x_mean;
+    x_var = x_var < 0.f ? 0.f : x_var;
     // The reciprocal of the standard deviation (i.e. 1.f / sqrt(var + epsilon)).
-    float rcp_x_stddev = x_var <= 0.f ? 1.f : 1.f / sqrtf(x_var + params.epsilon);
+    float rcp_x_stddev = 1.f / sqrtf(x_var + params.epsilon);
 
     // The offset to the first activation loaded by that thread.
     const int64_t offset = (int64_t)ni * params.hwc + gi * CHANNELS_PER_GROUP + ci;

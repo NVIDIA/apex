@@ -260,10 +260,11 @@ __global__ void group_norm_nhwc_fwd_scale_kernel(Group_norm_nhwc_fwd_params para
 
   // Compute the mean.
   float mean = sum * params.inv_hwc_per_group;
-  // Compute the variance.
+  // Compute the variance, clamping negative cancellation without masking NaN.
   float var = sum_sq * params.inv_hwc_per_group - (mean * mean);
+  var = var < 0.f ? 0.f : var;
   // Compute the inverse of the stddev.
-  float inv_stddev = var <= 0.f ? 1.f : rsqrtf(var + params.epsilon);
+  float inv_stddev = rsqrtf(var + params.epsilon);
 
   // The first activation loaded by that block.
   int hw_begin = blockIdx.y * params.acts_per_block;
