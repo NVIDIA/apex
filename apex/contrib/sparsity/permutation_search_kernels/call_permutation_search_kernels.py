@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 
 from .exhaustive_search import Exhaustive_Search

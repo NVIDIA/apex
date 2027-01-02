@@ -1,3 +1,5 @@
+import time
+
 from .permutation_utilities import *
 
 ASP_CACHE_DIR_ENV_VAR = "APEX_ASP_CACHE_DIR"
